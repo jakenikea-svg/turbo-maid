@@ -3,12 +3,8 @@ package dev.turbomaid
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.content.Context
 import dev.turbomaid.di.AppContainer
-import dev.turbomaid.work.AutomationScheduler
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class TurboMaidApp : Application() {
@@ -16,29 +12,27 @@ class TurboMaidApp : Application() {
     lateinit var container: AppContainer
         private set
 
-    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
         createNotificationChannel()
-        appScope.launch {
-            if (container.autoPrefsStore.enabledNow()) {
-                AutomationScheduler.schedule(this@TurboMaidApp)
+        // Re-arm the periodic auto-clean job when the process starts, but only
+        // if the user actually turned the feature on.
+        container.appScope.launch {
+            val prefs = container.autoPrefsStore.prefs.first()
+            if (prefs.enabled) {
+                container.automationScheduler.schedule()
             }
         }
     }
 
     private fun createNotificationChannel() {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_AUTO_CLEAN,
-            "Auto-clean",
+            getString(R.string.channel_auto_clean_name),
             NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply {
-            description = "Results of scheduled automatic cleaning"
-        }
-        manager.createNotificationChannel(channel)
+        )
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
     companion object {

@@ -1,4 +1,2 @@
-# TurboMaid keeps minify disabled for source-built releases.
-# If you enable R8, the rules below keep WorkManager workers intact.
--keep class dev.turbomaid.work.** { *; }
--keep class androidx.work.** { *; }
+# TurboMaid keeps minification on for release builds. No custom rules needed yet:
+# Compose, DataStore and WorkManager ship with their own consumer rules.

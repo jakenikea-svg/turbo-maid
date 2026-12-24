@@ -1,19 +1,21 @@
 package dev.turbomaid.ui
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.Settings
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -22,102 +24,81 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import java.io.File
 
-/** Public storage roots TurboMaid is allowed to scan. */
-fun storageRoots(): List<File> =
-    listOfNotNull(Environment.getExternalStorageDirectory()).filter { it.exists() }
-
-/**
- * Prune filter for all scans: never descend into "Android" app-private
- * storage (unreadable on modern Android and never user junk anyway).
- */
-val storageFilter: (File) -> Boolean = { file ->
-    file.absolutePath.split('/').none { it.equals("Android", ignoreCase = true) }
+/** Shared storage roots TurboMaid is allowed to scan (primary external storage). */
+fun storageRoots(context: Context): List<File> {
+    val root = Environment.getExternalStorageDirectory()
+    return listOfNotNull(root.takeIf { it.exists() })
 }
 
-fun hasAllFilesAccess(): Boolean = Environment.isExternalStorageManager()
+/** Global walk filter: everything on disk is interesting (hidden junk dirs included). */
+val storageFilter: (File) -> Boolean = { true }
 
+/** Unified check for the storage access level TurboMaid needs, across Android 8→14+. */
+fun hasAllFilesAccess(context: Context): Boolean = when {
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Environment.isExternalStorageManager()
+    else -> ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.WRITE_EXTERNAL_STORAGE,
+    ) == PackageManager.PERMISSION_GRANTED
+}
+
+/** Opens the system screen that grants All-Files-Access (or app details below Android 11). */
 fun openAllFilesAccessSettings(context: Context) {
-    val appSpecific = Intent(
-        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-        Uri.parse("package:${context.packageName}"),
-    )
-    val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+    val uri = Uri.parse("package:${context.packageName}")
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, uri)
+    } else {
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri)
+    }
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
-        context.startActivity(appSpecific)
+        context.startActivity(intent)
     } catch (_: Exception) {
-        try {
-            context.startActivity(fallback)
-        } catch (_: Exception) {
-            // settings unavailable; nothing else we can do
-        }
+        val fallback = Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(fallback)
     }
 }
 
-/** Prominent banner shown until All-Files-Access is granted. */
+/** Prominent banner shown while storage access is missing, with an explanation dialog. */
 @Composable
-fun PermissionBanner(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    var showExplain by remember { mutableStateOf(false) }
-
-    if (hasAllFilesAccess()) return
-
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-        ),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+fun PermissionBanner(onRequest: () -> Unit, modifier: Modifier = Modifier) {
+    var showExplanation by remember { mutableStateOf(false) }
+    Card(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Storage access needed", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
             Text(
-                "Storage access needed",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                "TurboMaid scans and cleans your storage entirely on-device. " +
+                    "Grant access to start analyzing.",
+                style = MaterialTheme.typography.bodyMedium,
             )
-            Text(
-                "TurboMaid can only analyze and clean your storage with the " +
-                    "\"All files access\" permission. It works fully offline — " +
-                    "the app has no internet permission at all.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { showExplain = true }) {
-                    Text("Grant access")
-                }
-                TextButton(onClick = { openAllFilesAccessSettings(context) }) {
-                    Text("Open settings")
-                }
-            }
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = { showExplanation = true }) { Text("Grant access") }
         }
     }
-
-    if (showExplain) {
+    if (showExplanation) {
         AlertDialog(
-            onDismissRequest = { showExplain = false },
-            title = { Text("Why this permission?") },
+            onDismissRequest = { showExplanation = false },
+            title = { Text("Allow all files access") },
             text = {
                 Text(
-                    "TurboMaid reads file names and sizes on shared storage to " +
-                        "build the storage map and find junk, duplicates and " +
-                        "uninstalled-app leftovers. Deleting only happens when " +
-                        "you tap it. The app has NO internet permission, so no " +
-                        "data can ever be sent anywhere.",
+                    "Android only lets TurboMaid scan storage after you flip a switch in " +
+                        "system settings. Nothing leaves your phone either way.",
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    showExplain = false
-                    openAllFilesAccessSettings(context)
+                TextButton(onClick = {
+                    showExplanation = false
+                    onRequest()
                 }) { Text("Continue") }
             },
             dismissButton = {
-                TextButton(onClick = { showExplain = false }) { Text("Not now") }
+                TextButton(onClick = { showExplanation = false }) { Text("Not now") }
             },
         )
     }

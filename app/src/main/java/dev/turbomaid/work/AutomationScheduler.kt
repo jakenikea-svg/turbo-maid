@@ -4,20 +4,17 @@ import android.content.Context
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import dev.turbomaid.core.automation.ThresholdEvaluator
 import java.util.concurrent.TimeUnit
 
-/**
- * Enqueues / cancels the periodic auto-clean job. The WorkManager floor for
- * periodic work is 15 minutes, which matches [dev.turbomaid.core.automation.ThresholdEvaluator.MIN_INTERVAL_MS].
- */
-object AutomationScheduler {
+/** Enqueues or cancels the periodic auto-clean WorkManager job. */
+class AutomationScheduler(private val context: Context) {
 
-    const val WORK_NAME = "turbomaid_auto_clean"
-    const val INTERVAL_MINUTES = 15L
-
-    fun schedule(context: Context, intervalMinutes: Long = INTERVAL_MINUTES) {
-        val request = PeriodicWorkRequestBuilder<AutoCleanWorker>(intervalMinutes, TimeUnit.MINUTES)
-            .build()
+    fun schedule() {
+        val request = PeriodicWorkRequestBuilder<AutoCleanWorker>(
+            ThresholdEvaluator.MIN_INTERVAL_MS,
+            TimeUnit.MILLISECONDS,
+        ).build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
             WORK_NAME,
             ExistingPeriodicWorkPolicy.UPDATE,
@@ -25,7 +22,11 @@ object AutomationScheduler {
         )
     }
 
-    fun cancel(context: Context) {
+    fun cancel() {
         WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+    }
+
+    companion object {
+        const val WORK_NAME = "turbomaid_auto_clean"
     }
 }

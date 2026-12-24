@@ -50,7 +50,7 @@ object Squarifier {
             return
         }
 
-        val rowAlongHeight = h < w // row grows along the shorter side; h<w -> vertical row, depth on x
+        val rowAlongHeight = h < w // row grows along the shorter side; h<w → vertical row, depth on x
         val rowSide = min(w, h)
         val row = mutableListOf<Candidate<T>>()
         var remaining = candidates

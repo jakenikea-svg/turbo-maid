@@ -1,181 +1,143 @@
 package dev.turbomaid.ui.home
 
-import android.os.Environment
 import android.os.StatFs
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import dev.turbomaid.TurboMaidApp
 import dev.turbomaid.core.fs.SizeFormatter
-import dev.turbomaid.di.AppContainer
-import dev.turbomaid.ui.PermissionBanner
-import dev.turbomaid.ui.Tab
-import java.text.DateFormat
-import java.util.Date
+import android.os.Build
+import android.os.Environment
 
 @Composable
 fun HomeScreen(
-    container: AppContainer,
-    modifier: Modifier = Modifier,
-    onNavigate: (Tab) -> Unit,
+    hasAccess: Boolean,
+    onOpenAnalyzer: () -> Unit,
+    onOpenClean: () -> Unit,
 ) {
-    var totalBytes by remember { mutableStateOf(0L) }
-    var freeBytes by remember { mutableStateOf(0L) }
-    val lastClean by container.statsStore.lastClean.collectAsState(initial = null)
+    val context = LocalContext.current
+    val container = (context.applicationContext as TurboMaidApp).container
     val totalCleaned by container.statsStore.totalCleaned.collectAsState(initial = 0L)
 
-    LaunchedEffect(Unit) {
-        val root = Environment.getExternalStorageDirectory()
-        if (root.exists()) {
-            val stat = StatFs(root.absolutePath)
-            totalBytes = stat.totalBytes
-            freeBytes = stat.availableBytes
+    val stats = remember(hasAccess) {
+        if (hasAccess) {
+            runCatching {
+                StatFs(Environment.getExternalStorageDirectory().absolutePath)
+            }.getOrNull()
+        } else {
+            null
         }
+    }
+    val totalBytes = stats?.totalBytes ?: 0L
+    val freeBytes = stats?.availableBytes ?: 0L
+    val usedPercent = if (totalBytes > 0L) {
+        (((totalBytes - freeBytes) * 100.0) / totalBytes).toInt()
+    } else {
+        0
     }
 
     Column(
-        modifier = modifier
+        Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        PermissionBanner()
-
-        Text("TurboMaid", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text("TurboMaid", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "Free, offline storage cleaner. No ads, no Pro paywall, no internet permission.",
+            "Fast storage cleaner. Free, on-device, no internet permission.",
             style = MaterialTheme.typography.bodyMedium,
         )
+        Spacer(Modifier.height(16.dp))
 
-        StorageRing(
-            usedFraction = usedFraction(totalBytes, freeBytes),
-            modifier = Modifier
-                .size(220.dp)
-                .align(Alignment.CenterHorizontally),
-            centerTop = SizeFormatter.format(totalBytes - freeBytes),
-            centerBottom = "of ${SizeFormatter.format(totalBytes)} used",
-        )
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            StorageRing(usedPercent = usedPercent)
+        }
+        Spacer(Modifier.height(12.dp))
+        StatRow("Total", SizeFormatter.format(totalBytes))
+        StatRow("Free", SizeFormatter.format(freeBytes))
+        StatRow("Freed so far", SizeFormatter.format(totalCleaned))
+        Spacer(Modifier.height(16.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard("Free", SizeFormatter.format(freeBytes), Modifier.weight(1f))
-            StatCard("Total", SizeFormatter.format(totalBytes), Modifier.weight(1f))
-            StatCard("All-time cleaned", SizeFormatter.format(totalCleaned), Modifier.weight(1f))
-        }
-
-        lastClean?.let { record ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("Last clean", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "${SizeFormatter.format(record.bytesFreed)} freed on " +
-                            DateFormat.getDateTimeInstance().format(Date(record.at)),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { onNavigate(Tab.ANALYZE) }, modifier = Modifier.weight(1f)) {
+            Button(onClick = onOpenAnalyzer, enabled = hasAccess, modifier = Modifier.weight(1f)) {
                 Text("Analyze")
             }
-            Button(onClick = { onNavigate(Tab.CLEAN) }, modifier = Modifier.weight(1f)) {
-                Text("Clean now")
+            OutlinedButton(onClick = onOpenClean, enabled = hasAccess, modifier = Modifier.weight(1f)) {
+                Text("Clean junk")
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = { onNavigate(Tab.DUPES) }, modifier = Modifier.weight(1f)) {
-                Text("Find duplicates")
-            }
-            OutlinedButton(onClick = { onNavigate(Tab.AUTO) }, modifier = Modifier.weight(1f)) {
-                Text("Automation")
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
-    Card(modifier) {
-        Column(Modifier.padding(12.dp)) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        if (!hasAccess) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Grant storage access above to enable scanning.",
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }
 
 @Composable
-fun StorageRing(
-    usedFraction: Float,
-    modifier: Modifier = Modifier,
-    centerTop: String,
-    centerBottom: String,
-) {
-    val track = MaterialTheme.colorScheme.surfaceVariant
-    val ring = MaterialTheme.colorScheme.primary
-    val inner = MaterialTheme.colorScheme.onSurface
+private fun StatRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+    }
+}
 
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+@Composable
+private fun StorageRing(usedPercent: Int, modifier: Modifier = Modifier) {
+    val ringColor = MaterialTheme.colorScheme.primary
+    Box(modifier.size(180.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val stroke = 26.dp.toPx()
-            val inset = stroke
-            val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
+            val inset = stroke / 2f
+            val diameter = size.minDimension - stroke
             drawArc(
-                color = track,
+                color = Color(0x33000000),
                 startAngle = 0f,
                 sweepAngle = 360f,
                 useCenter = false,
                 topLeft = Offset(inset, inset),
-                size = arcSize,
+                size = Size(diameter, diameter),
                 style = Stroke(width = stroke, cap = StrokeCap.Round),
             )
             drawArc(
-                color = ring,
+                color = ringColor,
                 startAngle = -90f,
-                sweepAngle = 360f * usedFraction.coerceIn(0f, 1f),
+                sweepAngle = usedPercent.coerceIn(0, 100) * 3.6f,
                 useCenter = false,
                 topLeft = Offset(inset, inset),
-                size = arcSize,
+                size = Size(diameter, diameter),
                 style = Stroke(width = stroke, cap = StrokeCap.Round),
             )
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(centerTop, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = inner)
-            Text(centerBottom, style = MaterialTheme.typography.bodySmall, color = inner)
-        }
+        Text("$usedPercent% used", style = MaterialTheme.typography.titleMedium)
     }
-}
-
-private fun usedFraction(total: Long, free: Long): Float {
-    if (total <= 0) return 0f
-    val used = (total - free).coerceAtLeast(0)
-    return (used.toFloat() / total.toFloat())
 }
