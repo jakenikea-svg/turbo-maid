@@ -1,23 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- TurboMaid launcher foreground: a broom sweeping with a speed bolt. -->
+<!-- Launcher foreground: a speed lightning bolt over a broom stroke. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- speed bolt -->
     <path
-        android:fillColor="#FFD54F"
-        android:pathData="M56,18 L74,18 L62,42 L76,42 L46,86 L56,56 L40,56 Z" />
-    <!-- broom handle -->
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M58,24 L36,58 L50,58 L46,84 L72,48 L57,48 Z" />
     <path
-        android:fillColor="#8D6E63"
-        android:pathData="M30,26 L36,26 L46,66 L40,68 Z" />
-    <!-- broom head -->
-    <path
-        android:fillColor="#D7CCC8"
-        android:pathData="M36,64 L52,64 L56,80 L32,80 Z" />
-    <path
-        android:fillColor="#BCAAA4"
-        android:pathData="M32,80 L56,80 L54,84 L34,84 Z" />
+        android:fillColor="#B3FFFFFF"
+        android:pathData="M30,72 L44,72 L40,80 L26,80 Z" />
 </vector>
