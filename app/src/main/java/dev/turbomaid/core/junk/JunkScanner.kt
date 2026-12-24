@@ -1,66 +1,130 @@
 package dev.turbomaid.core.junk
 
-import dev.turbomaid.core.fs.FileMeta
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
-/**
- * A deletable junk candidate.
- */
+/** One cleanable finding: a file or whole directory matched by a [JunkRule]. */
 data class JunkItem(
-    val path: String,
-    val name: String,
-    val sizeBytes: Long,
+    val ruleId: String,
     val ruleName: String,
+    val path: String,
+    val sizeBytes: Long,
     val isDirectory: Boolean,
 )
 
 /**
- * Scans already-walked file metadata for junk matches.
+ * Finds junk on the live filesystem.
  *
- * Safety rules:
- *  - anything under an "Android" path segment is never reported;
- *  - deletions are re-validated against the live filesystem right before
- *    the actual delete call ([revalidate]).
+ * Matching is deliberately conservative: anything under a segment named
+ * [JunkRules.PROTECTED_SEGMENT] is skipped entirely, and deletion revalidates
+ * every item against the live filesystem to avoid TOCTOU races.
  */
-class JunkScanner(private val rules: List<JunkRule> = JunkRules.all) {
+class JunkScanner {
 
-    fun scan(metas: List<FileMeta>): List<JunkItem> =
-        metas.filter { !JunkRules.isProtected(it.path) }
-            .mapNotNull { meta -> matchRule(meta)?.let { rule -> meta.toJunkItem(rule) } }
-            .sortedByDescending { it.sizeBytes }
+    private var lastRoots: List<File> = emptyList()
 
-    fun matchRule(meta: FileMeta): JunkRule? {
-        if (JunkRules.isProtected(meta.path)) return null
-        return if (meta.isDirectory) {
-            JunkRules.ruleForDirectory(meta.name)
-        } else {
-            JunkRules.ruleForFile(meta.name)
+    suspend fun scan(roots: List<File>): List<JunkItem> = withContext(Dispatchers.IO) {
+        lastRoots = roots
+        val items = mutableListOf<JunkItem>()
+        for (root in roots) {
+            scanChildren(root, root, items)
+        }
+        items.sortedByDescending { it.sizeBytes }
+    }
+
+    private fun scanChildren(root: File, dir: File, out: MutableList<JunkItem>) {
+        val children = dir.listFiles() ?: return
+        for (child in children) {
+            if (isProtected(child, root)) continue
+            val rule = matchRule(child, listOf(root))
+            if (rule != null) {
+                out += JunkItem(
+                    ruleId = rule.id,
+                    ruleName = rule.displayName,
+                    path = child.absolutePath,
+                    sizeBytes = if (child.isDirectory) subtreeSize(child) else child.length(),
+                    isDirectory = child.isDirectory,
+                )
+            } else if (child.isDirectory) {
+                scanChildren(root, child, out)
+            }
         }
     }
 
-    /**
-     * Re-checks a candidate right before deletion: the entry must still
-     * exist, still be junk per the rules, and still not be protected.
-     */
-    fun revalidate(item: JunkItem): Boolean {
-        if (JunkRules.isProtected(item.path)) return false
-        val file = File(item.path)
-        if (!file.exists()) return false
-        val meta = FileMeta(
-            path = item.path,
-            name = file.name,
-            sizeBytes = if (file.isDirectory) 0L else file.length(),
-            lastModified = file.lastModified(),
-            isDirectory = file.isDirectory,
-        )
-        return matchRule(meta) != null
+    /** Which rule (if any) marks [file] as junk, judged relative to [roots]? */
+    fun matchRule(file: File, roots: List<File>): JunkRule? {
+        for (root in roots) {
+            val segments = relativeSegments(file, root) ?: continue
+            if (segments.contains(JunkRules.PROTECTED_SEGMENT)) return null
+            if (segments.isEmpty()) continue
+            for (rule in JunkRules.all) {
+                if (rule.relativePaths.any { pathMatches(segments, it) }) return rule
+            }
+        }
+        return null
     }
 
-    private fun FileMeta.toJunkItem(rule: JunkRule) = JunkItem(
-        path = path,
-        name = name,
-        sizeBytes = sizeBytes,
-        ruleName = rule.name,
-        isDirectory = isDirectory,
-    )
+    /** Re-checks an old finding against the live filesystem before deleting it. */
+    fun revalidate(item: JunkItem): Boolean {
+        val file = File(item.path)
+        if (!file.exists()) return false
+        return matchRule(file, lastRoots)?.id == item.ruleId
+    }
+
+    /** Deletes all still-valid items; returns bytes actually freed. */
+    suspend fun delete(items: List<JunkItem>): Long = withContext(Dispatchers.IO) {
+        var freed = 0L
+        for (item in items) {
+            val file = File(item.path)
+            if (!revalidate(item)) continue
+            val size = if (file.isDirectory) subtreeSize(file) else file.length()
+            if (file.deleteRecursively()) freed += size
+        }
+        freed
+    }
+
+    private fun isProtected(file: File, root: File): Boolean {
+        val segments = relativeSegments(file, root) ?: return false
+        return segments.contains(JunkRules.PROTECTED_SEGMENT)
+    }
+
+    private fun relativeSegments(file: File, root: File): List<String>? {
+        val rootPath = root.absolutePath.trimEnd('/')
+        val filePath = file.absolutePath.trimEnd('/')
+        if (filePath == rootPath) return emptyList()
+        if (!filePath.startsWith("$rootPath/")) return null
+        return filePath.substring(rootPath.length + 1).split('/')
+    }
+
+    private fun pathMatches(segments: List<String>, relativePath: String): Boolean {
+        val pattern = relativePath.split('/')
+        if (pattern.size == 1) return segments.contains(pattern.first())
+        if (pattern.size > segments.size) return false
+        for (start in 0..segments.size - pattern.size) {
+            var matched = true
+            for (i in pattern.indices) {
+                if (segments[start + i] != pattern[i]) {
+                    matched = false
+                    break
+                }
+            }
+            if (matched) return true
+        }
+        return false
+    }
+
+    private fun subtreeSize(dir: File): Long {
+        var total = 0L
+        val stack = ArrayDeque<File>()
+        stack.add(dir)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            val children = current.listFiles() ?: continue
+            for (child in children) {
+                if (child.isDirectory) stack.add(child) else total += child.length()
+            }
+        }
+        return total
+    }
 }

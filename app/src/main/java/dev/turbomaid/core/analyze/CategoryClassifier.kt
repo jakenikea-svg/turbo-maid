@@ -1,10 +1,9 @@
 package dev.turbomaid.core.analyze
 
 import dev.turbomaid.core.fs.FileMeta
+import java.util.Locale
 
-/**
- * Extension based file categorization for the analyzer overview.
- */
+/** Broad content buckets used for coloring and grouping the analyzer view. */
 enum class Category(val label: String) {
     IMAGES("Images"),
     VIDEO("Video"),
@@ -15,33 +14,50 @@ enum class Category(val label: String) {
     OTHER("Other"),
 }
 
+/** Classifies files by extension into [Category] buckets. */
 object CategoryClassifier {
 
-    private val byExtension: Map<String, Category> = buildMap {
-        val groups = mapOf(
-            Category.IMAGES to setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "svg", "tiff"),
-            Category.VIDEO to setOf("mp4", "mkv", "avi", "mov", "webm", "3gp", "m4v", "ts"),
-            Category.AUDIO to setOf("mp3", "flac", "wav", "ogg", "m4a", "aac", "opus", "amr"),
-            Category.DOCUMENTS to setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "epub", "rtf"),
-            Category.ARCHIVES to setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso"),
-            Category.APPS to setOf("apk", "apks", "xapk"),
+    private val MAP: Map<String, Category> = buildMap {
+        putAll(
+            listOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "svg")
+                .associateWith { Category.IMAGES },
         )
-        for ((category, extensions) in groups) {
-            for (ext in extensions) put(ext, category)
-        }
+        putAll(
+            listOf("mp4", "mkv", "avi", "mov", "webm", "3gp", "m4v")
+                .associateWith { Category.VIDEO },
+        )
+        putAll(
+            listOf("mp3", "wav", "ogg", "flac", "m4a", "aac", "opus")
+                .associateWith { Category.AUDIO },
+        )
+        putAll(
+            listOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "epub", "rtf")
+                .associateWith { Category.DOCUMENTS },
+        )
+        putAll(
+            listOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz")
+                .associateWith { Category.ARCHIVES },
+        )
+        putAll(
+            listOf("apk", "apks", "xapk")
+                .associateWith { Category.APPS },
+        )
     }
 
     fun classify(fileName: String): Category {
-        val ext = fileName.substringAfterLast('.', "").lowercase()
-        if (ext.isEmpty() || ext.length == fileName.length) return Category.OTHER
-        return byExtension[ext] ?: Category.OTHER
+        val dot = fileName.lastIndexOf('.')
+        if (dot < 0 || dot == fileName.length - 1) return Category.OTHER
+        val ext = fileName.substring(dot + 1).lowercase(Locale.US)
+        return MAP[ext] ?: Category.OTHER
     }
 
-    fun categoryOf(meta: FileMeta): Category =
-        if (meta.isDirectory) Category.OTHER else classify(meta.name)
-
-    fun summarize(metas: List<FileMeta>): Map<Category, Long> =
-        metas.filter { !it.isDirectory }
-            .groupBy { categoryOf(it) }
-            .mapValues { (_, group) -> group.sumOf { it.sizeBytes } }
+    /** Total bytes per category across the given file metadata snapshot. */
+    fun summarize(metas: List<FileMeta>): Map<Category, Long> {
+        val totals = HashMap<Category, Long>()
+        for (meta in metas) {
+            if (meta.isDirectory) continue
+            totals.merge(classify(meta.name), meta.sizeBytes, Long::plus)
+        }
+        return totals
+    }
 }

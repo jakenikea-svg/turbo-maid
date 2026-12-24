@@ -1,29 +1,23 @@
 package dev.turbomaid.core.privacy
 
 /**
- * Detects directories on shared storage that look like leftover data of
- * uninstalled apps (e.g. `com.keeper.cache`).
+ * Detects directories in shared storage that look like leftovers of
+ * uninstalled apps (e.g. "com.example.game" at the storage root).
  *
- * A name is "package-like" when it matches the dotted lowercase pattern
- * `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`. A package-like directory is a
- * leftover when it is not installed itself and no installed package owns it
- * as a sub-path (dot-boundary aware: installed `com.keeper` protects
- * `com.keeper.anything` but not `com.keeperx.anything`).
+ * Matching is conservative on two axes:
+ * - the directory name must look like an Android package name;
+ * - an installed package protects itself AND anything it is a dot-boundary
+ *   prefix of ("com.keeper" installed protects "com.keeper.x" but not
+ *   "com.keeperx.x").
  */
-object LeftoverMatcher {
+class LeftoverMatcher(
+    private val packageLike: Regex = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"),
+) {
 
-    private val PACKAGE_LIKE = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$")
-
-    fun looksLikePackage(name: String): Boolean = PACKAGE_LIKE.matches(name)
-
-    fun findLeftovers(
-        dirNames: List<String>,
-        installedPackages: Set<String> = emptySet(),
-    ): List<String> = dirNames.filter { isLeftover(it, installedPackages) }
-
-    fun isLeftover(name: String, installedPackages: Set<String>): Boolean {
-        if (!looksLikePackage(name)) return false
-        if (name in installedPackages) return false
-        return installedPackages.none { name.startsWith("$it.") }
+    fun isLeftover(dirName: String, installedPackages: Set<String>): Boolean {
+        if (!packageLike.matches(dirName)) return false
+        if (dirName in installedPackages) return false
+        val isProtected = installedPackages.any { pkg -> dirName.startsWith("$pkg.") }
+        return !isProtected
     }
 }

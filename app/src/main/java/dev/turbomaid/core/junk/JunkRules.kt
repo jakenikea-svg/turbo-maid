@@ -1,61 +1,53 @@
 package dev.turbomaid.core.junk
 
 /**
- * Declarative junk rules. Every rule matches directory names and/or file
- * extensions that are safe to delete on shared storage.
+ * Declarative junk rules. A rule matches when one of its [relativePaths] appears
+ * as a path segment somewhere below the storage root.
  */
 data class JunkRule(
-    val name: String,
+    val id: String,
+    val displayName: String,
+    val relativePaths: List<String>,
     val description: String,
-    val directoryNames: Set<String> = emptySet(),
-    val fileExtensions: Set<String> = emptySet(),
 )
 
 object JunkRules {
 
-    /** Path segment that marks app-private storage; never touched by TurboMaid. */
+    /** Anything under a segment literally named "Android" is never touched. */
     const val PROTECTED_SEGMENT = "Android"
 
     val all: List<JunkRule> = listOf(
         JunkRule(
-            name = "Caches",
-            description = "App and web caches on shared storage",
-            directoryNames = setOf("cache", ".cache", "cachedata", "codetmp"),
+            id = "caches",
+            displayName = "Caches",
+            relativePaths = listOf("cache", "Cache", "thumbnails"),
+            description = "App and gallery cache directories that are safe to rebuild",
         ),
         JunkRule(
-            name = "Thumbnails",
-            description = "Generated image thumbnails",
-            directoryNames = setOf(".thumbnails", "thumbnails"),
+            id = "thumbnails",
+            displayName = "Thumbnails",
+            relativePaths = listOf("DCIM/.thumbnails", "Pictures/.thumbnails"),
+            description = "Cached image previews regenerated on demand",
         ),
         JunkRule(
-            name = "Temp files",
-            description = "Temporary files and folders",
-            directoryNames = setOf("tmp", "temp", ".tmp"),
-            fileExtensions = setOf("tmp"),
+            id = "temp",
+            displayName = "Temp files",
+            relativePaths = listOf("tmp", "temp"),
+            description = "Temporary files left behind by interrupted downloads and tools",
         ),
         JunkRule(
-            name = "Logs",
-            description = "Old log files",
-            fileExtensions = setOf("log"),
+            id = "logs",
+            displayName = "Logs",
+            relativePaths = listOf("log", "logs"),
+            description = "Old diagnostic logs from apps and previous sessions",
         ),
         JunkRule(
-            name = "Trashed files",
-            description = "Recycle-bin folders",
-            directoryNames = setOf(".trash", "trash", "recycle", ".recyclebin"),
+            id = "trashed",
+            displayName = "Trashed files",
+            relativePaths = listOf(".Trash", ".Trash-1000", "lost+found"),
+            description = "Files already marked for deletion by file managers",
         ),
     )
 
-    fun isProtected(path: String): Boolean =
-        path.split('/').any { it.equals(PROTECTED_SEGMENT, ignoreCase = true) }
-
-    fun ruleForDirectory(name: String): JunkRule? {
-        val lower = name.lowercase()
-        return all.firstOrNull { lower in it.directoryNames.map { d -> d.lowercase() } }
-    }
-
-    fun ruleForFile(name: String): JunkRule? {
-        val ext = name.substringAfterLast('.', "").lowercase()
-        if (ext.isEmpty()) return null
-        return all.firstOrNull { ext in it.fileExtensions }
-    }
+    fun byId(id: String): JunkRule? = all.firstOrNull { it.id == id }
 }

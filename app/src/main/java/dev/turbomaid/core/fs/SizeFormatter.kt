@@ -1,41 +1,33 @@
 package dev.turbomaid.core.fs
 
+import java.util.Locale
+
 /**
- * Human-readable file size formatting, shared by every screen.
+ * Human-readable byte formatting. Negative input is invalid for our use cases,
+ * so we render "?" instead of throwing or showing a nonsense amount.
  */
 object SizeFormatter {
 
-    private val units = arrayOf("B", "KB", "MB", "GB", "TB", "PB")
+    private val UNITS = arrayOf("B", "KB", "MB", "GB", "TB", "PB")
 
-    fun format(bytes: Long, decimals: Int = 1): String {
+    fun format(bytes: Long): String {
         if (bytes < 0) return "?"
         if (bytes < 1024) return "$bytes B"
         var value = bytes.toDouble()
         var unitIndex = 0
-        while (value >= 1024.0 && unitIndex < units.lastIndex) {
+        while (value >= 1024.0 && unitIndex < UNITS.size - 1) {
             value /= 1024.0
             unitIndex++
         }
-        val rounded = if (unitIndex == 0) {
-            "$bytes B"
+        return if (value >= 10.0) {
+            String.format(Locale.US, "%.0f %s", value, UNITS[unitIndex])
         } else {
-            val factor = powerOf10(decimals)
-            val scaled = kotlin.math.round(value * factor) / factor
-            val text = if (scaled == scaled.toLong().toDouble()) {
-                scaled.toLong().toString()
-            } else {
-                scaled.toString()
-            }
-            "$text ${units[unitIndex]}"
+            String.format(Locale.US, "%.1f %s", value, UNITS[unitIndex])
         }
-        return rounded
     }
 
-    fun formatRate(bytesPerSecond: Long): String = "${format(bytesPerSecond)}/s"
-
-    private fun powerOf10(n: Int): Double {
-        var f = 1.0
-        repeat(n) { f *= 10.0 }
-        return f
+    fun formatRate(bytesPerSecond: Long): String {
+        if (bytesPerSecond < 0) return "?"
+        return "${format(bytesPerSecond)}/s"
     }
 }

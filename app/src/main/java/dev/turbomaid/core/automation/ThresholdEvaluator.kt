@@ -1,27 +1,26 @@
 package dev.turbomaid.core.automation
 
 /**
- * Evaluates the auto-clean trigger: storage must be low AND the configured
- * minimum interval since the previous run must have elapsed.
+ * Decides when the background auto-clean job should actually run.
+ * Both conditions must hold: storage is low AND enough time passed since the
+ * last run (WorkManager's periodic floor is 15 minutes).
  */
 object ThresholdEvaluator {
 
-    const val MIN_INTERVAL_MS: Long = 15L * 60_000L // WorkManager floor is 15 minutes
-
-    fun freePercent(freeBytes: Long, totalBytes: Long): Int {
-        if (totalBytes <= 0) return 0
-        return ((freeBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
-    }
+    const val MIN_INTERVAL_MS: Long = 15L * 60L * 1000L
 
     fun shouldTrigger(
-        freePercent: Int,
+        totalBytes: Long,
+        freeBytes: Long,
         thresholdPercent: Int,
-        lastRunAt: Long?,
-        now: Long,
+        lastRunAtMs: Long,
+        nowMs: Long,
         minIntervalMs: Long = MIN_INTERVAL_MS,
     ): Boolean {
-        val storageLow = freePercent <= thresholdPercent
-        val intervalElapsed = lastRunAt == null || now - lastRunAt >= minIntervalMs
-        return storageLow && intervalElapsed
+        if (totalBytes <= 0L) return false
+        val elapsed = nowMs - lastRunAtMs
+        if (elapsed < minIntervalMs) return false
+        val freePercent = (freeBytes * 100.0 / totalBytes).toInt()
+        return freePercent < thresholdPercent
     }
 }

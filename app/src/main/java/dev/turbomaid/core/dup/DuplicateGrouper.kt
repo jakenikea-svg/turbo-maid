@@ -2,91 +2,74 @@ package dev.turbomaid.core.dup
 
 import dev.turbomaid.core.fs.FileMeta
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.security.MessageDigest
 
-/**
- * Groups candidate duplicate files.
- *
- * Stage 1 (free, instant): files with identical size are grouped by size.
- * Stage 2 (cheap): each size group's files are content-hashed (MD5) and
- * regrouped by hash, producing verified duplicate groups.
- */
-class DuplicateGrouper(
-    val minSizeBytes: Long = 1L,
-) {
+/** Streams a file through MD5 using 8 KiB chunks, so huge files never load in memory. */
+class Md5ContentHasher {
 
-    fun groupBySize(files: List<FileMeta>): List<List<FileMeta>> =
-        files.asSequence()
-            .filter { !it.isDirectory && it.sizeBytes >= minSizeBytes }
-            .groupBy { it.sizeBytes }
-            .filterValues { it.size > 1 }
-            .values
-            .sortedByDescending { group -> group.first().sizeBytes }
-            .toList()
-
-    suspend fun groupByContent(
-        files: List<FileMeta>,
-        hasher: Md5ContentHasher,
-    ): List<List<FileMeta>> = coroutineScope {
-        val verified = mutableListOf<List<FileMeta>>()
-        for (sizeGroup in groupBySize(files)) {
-            val byHash = mutableMapOf<String, MutableList<FileMeta>>()
-            val semaphore = Semaphore(4)
-            val hashes = sizeGroup.map { meta ->
-                launch {
-                    semaphore.acquire()
-                    try {
-                        val file = File(meta.path)
-                        val hash = if (file.exists()) hasher.hash(file) else null
-                        if (hash != null) synchronized(byHash) {
-                            byHash.getOrPut(hash) { mutableListOf() }.add(meta)
-                        }
-                    } finally {
-                        semaphore.release()
-                    }
-                }
-            }
-            hashes.forEach { it.join() }
-            verified.addAll(byHash.values.filter { it.size > 1 })
-        }
-        verified
-    }
-
-    /**
-     * The file that should be preserved in a duplicate group.
-     */
-    fun pickKeep(group: List<FileMeta>, keepNewest: Boolean = true): FileMeta {
-        require(group.isNotEmpty()) { "group must not be empty" }
-        return if (keepNewest) {
-            group.maxByOrNull { it.lastModified }!!
-        } else {
-            group.minByOrNull { it.lastModified }!!
-        }
-    }
-}
-
-/**
- * Streaming MD5 content hasher (8 KiB chunks, off the main thread).
- */
-class Md5ContentHasher(
-    private val dispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
-) {
-
-    suspend fun hash(file: File): String = withContext(dispatcher) {
+    fun hash(file: File): String {
         val digest = MessageDigest.getInstance("MD5")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(8192)
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(8 * 1024)
             while (true) {
                 val read = input.read(buffer)
                 if (read <= 0) break
                 digest.update(buffer, 0, read)
             }
         }
-        digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
+}
+
+/** One group of byte-identical files (2+ entries). */
+data class DuplicateGroup(val hash: String, val files: List<FileMeta>)
+
+/**
+ * Two-phase duplicate finder:
+ * 1. size pre-filter — files with unique sizes can never be duplicates;
+ * 2. MD5 content hashing of the remaining candidates (bounded concurrency).
+ */
+class DuplicateGrouper(
+    private val hasher: Md5ContentHasher = Md5ContentHasher(),
+    private val minSizeBytes: Long = 1L,
+    private val concurrency: Int = 4,
+) {
+
+    suspend fun group(files: List<FileMeta>): List<DuplicateGroup> = withContext(Dispatchers.IO) {
+        val bySize = files
+            .filter { !it.isDirectory && it.sizeBytes >= minSizeBytes }
+            .groupBy { it.sizeBytes }
+        val candidates = bySize.values.filter { it.size > 1 }.flatten()
+        if (candidates.isEmpty()) return@withContext emptyList()
+
+        val gate = Semaphore(concurrency.coerceIn(1, 8))
+        val hashed = coroutineScope {
+            candidates.map { meta ->
+                async { gate.withPermit { meta to hasher.hash(File(meta.path)) } }
+            }.awaitAll()
+        }
+
+        hashed
+            .groupBy { it.second }
+            .filter { it.value.size > 1 }
+            .map { (hash, entries) ->
+                DuplicateGroup(hash, entries.map { it.first }.sortedByDescending { it.lastModified })
+            }
+    }
+
+    /** Chooses which duplicate survives deletion; newest by default, oldest otherwise. */
+    fun pickKeep(group: DuplicateGroup, keepNewest: Boolean = true): FileMeta =
+        if (keepNewest) {
+            group.files.maxByOrNull { it.lastModified } ?: group.files.first()
+        } else {
+            group.files.minByOrNull { it.lastModified } ?: group.files.first()
+        }
 }
