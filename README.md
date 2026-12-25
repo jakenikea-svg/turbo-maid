@@ -1,67 +1,55 @@
 # TurboMaid
 
-A fast, **free**, privacy-first storage cleaner for Android. Clean-room project:
-no code, assets or names from any existing cleaner app. The whole thing runs
-on-device — TurboMaid ships **without the INTERNET permission**, so it cannot
-send a single byte anywhere.
-
-[![build](https://github.com/jakenikea-svg/turbo-maid/actions/workflows/build.yml/badge.svg)](https://github.com/jakenikea-svg/turbo-maid/actions/workflows/build.yml)
+A clean, free Android storage cleaner. Finds what is eating your space and
+removes it — entirely on your phone. TurboMaid **does not declare the
+INTERNET permission at all**, so there is no way for anything you scan or
+delete to leave your device.
 
 ## Features
 
-- **Storage analyzer** — squarified treemap of your storage with drill-down
-  navigation and per-category coloring (images, video, audio, documents,
-  archives, apps).
-- **Junk clean** — rebuildable junk only: app/gallery caches, thumbnails, temp
-  files, logs, trash. Every deletion is re-validated against the live
-  filesystem first, and anything under an `Android/` path segment is never
-  touched.
-- **Duplicates** — byte-identical files found via size pre-filter + streamed
-  MD5 hashing. Keep the newest copy (or the oldest), delete the rest.
-- **Privacy leftovers** — detects folders left in shared storage by apps you
-  already uninstalled, with safe dot-boundary matching so installed packages
-  and their siblings are protected.
-- **Auto clean** — background job (WorkManager) that wipes junk whenever free
-  space drops below your threshold (5–50%, default 20%), at most every 15
-  minutes, with a notification of what it freed.
-- **Lifetime stats + Material You** — dynamic color on Android 12+, hand-tuned
-  palette below, dark mode everywhere.
+- **Storage** — squarified treemap of your storage with drill-down navigation,
+  plus a list view that is easier to scan on small tiles. Category colors show
+  what kind of data dominates (images, video, audio, documents, archives, apps).
+- **Clean** — one-tap scan for junk (caches, thumbnails, temp files, logs,
+  trashed files), grouped results with per-item selection and a single delete
+  action. Everything under `Android` system folders is never touched, and every
+  deletion is revalidated against the live filesystem to avoid races.
+- **Duplicates** — two-phase duplicate detection (size pre-filter, then MD5
+  content hashing with bounded concurrency). Groups show identical files; keep
+  one copy per group (newest by default) and delete the rest.
+- **Leftovers** — folders left behind by uninstalled apps, detected conservatively:
+  a name must look like an Android package, and installed packages protect
+  themselves and their namespace.
+- **Auto clean** — WorkManager job that cleans junk when free space drops below
+  your threshold (5–50%, default 20%), at most once every 15 minutes.
 
-## Privacy
+## Privacy by construction
 
-- **No INTERNET permission** — verified in every release; the app is
-  structurally offline.
-- App list access (`QUERY_ALL_PACKAGES`) is used **locally only**, to tell
-  leftovers apart from live apps.
-- No analytics, no ads, no accounts, no background services phoning home.
+- No INTERNET permission — the app physically cannot use a network.
+- No analytics, ads or trackers anywhere in the code.
+- All scanning, hashing and deleting happens locally.
 
 ## Build
 
-Requirements: JDK 17+, Android SDK 34.
+Requires JDK 17.
 
 ```bash
-gradle test          # 60 unit tests, pure JVM
-gradle assembleDebug # produces app/build/outputs/apk/debug/app-debug.apk
+gradle test          # 60 JVM unit tests covering the core engine
+gradle assembleDebug # debug APK at app/build/outputs/apk/debug/
 ```
 
-CI builds the debug APK on every push to `main` — grab it from the
-**TurboMaid-debug-apk** artifact of the latest [Actions run](https://github.com/jakenikea-svg/turbo-maid/actions).
+CI builds on every push and publishes a debug APK artifact (GitHub Actions and
+GitLab CI configurations are both included).
 
-## Install
+## Tech
 
-Enable *Install unknown apps* for your file manager, then install the APK.
-On first launch TurboMaid walks you through granting **All files access**
-(system settings screen — required for any storage cleaner to read storage).
-
-## Known limitations
-
-- Without root, other apps' private data (`Android/data/…`) can only be
-  cleared by Android itself — TurboMaid cleans shared storage and rebuildable
-  caches instead.
-- Auto-clean notifications require the notification permission on Android 13+.
-- The auto-clean background check runs at most every 15 minutes (WorkManager's
-  minimum period).
+- Kotlin 2.0, Jetpack Compose (Material 3, dynamic color on Android 12+, dark mode)
+- Multi-threaded filesystem walker with a work-queue design that cannot
+  under-count pending directories
+- Squarified treemap layout (Bruls et al.)
+- DataStore for preferences and cleanup history, WorkManager for scheduling
+- Hand-rolled dependency container — no annotation processors, no reflection
 
 ## License
 
-[MIT](LICENSE)
+MIT — see [LICENSE](LICENSE).
