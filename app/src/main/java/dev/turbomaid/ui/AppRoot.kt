@@ -1,28 +1,21 @@
 package dev.turbomaid.ui
 
 import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -32,55 +25,36 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import dev.turbomaid.platform.hasAllFilesAccess
+import dev.turbomaid.platform.openAllFilesAccessSettings
 import dev.turbomaid.ui.analyzer.AnalyzerScreen
-import dev.turbomaid.ui.auto.AutoScreen
 import dev.turbomaid.ui.clean.CleanScreen
-import dev.turbomaid.ui.dupes.DuplicatesScreen
 import dev.turbomaid.ui.home.HomeScreen
-import dev.turbomaid.ui.privacy.PrivacyScreen
+import dev.turbomaid.ui.theme.TurboMaidTheme
+import dev.turbomaid.ui.tools.ToolsHost
+import dev.turbomaid.ui.tools.ToolsSection
 
+/**
+ * Four top-level destinations. Duplicates, Leftovers and Auto clean live behind
+ * the Tools tab instead of the bottom bar, so navigation stays scannable.
+ */
 enum class Tab(val label: String) {
     HOME("Home"),
-    ANALYZER("Analyzer"),
+    STORAGE("Storage"),
     CLEAN("Clean"),
-    DUPES("Dupes"),
-    AUTO("Auto"),
-    PRIVACY("Privacy"),
+    TOOLS("Tools"),
 }
 
-/** Material You dynamic color on Android 12+, hand-tuned fallback below that. */
-@Composable
-fun TurboMaidTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val scheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else if (dark) {
-        darkColorScheme(
-            primary = Color(0xFF6FC2A0),
-            onPrimary = Color(0xFF00382A),
-        )
-    } else {
-        lightColorScheme(
-            primary = Color(0xFF0E5A46),
-            onPrimary = Color.White,
-        )
-    }
-    MaterialTheme(colorScheme = scheme, content = content)
-}
-
-private fun Tab.icon(): androidx.compose.ui.graphics.vector.ImageVector = when (this) {
+private fun Tab.icon(): ImageVector = when (this) {
     Tab.HOME -> Icons.Filled.Home
-    Tab.ANALYZER -> Icons.Filled.Search
-    Tab.CLEAN -> Icons.Filled.Delete
-    Tab.DUPES -> Icons.Filled.List
-    Tab.AUTO -> Icons.Filled.Settings
-    Tab.PRIVACY -> Icons.Filled.Person
+    Tab.STORAGE -> Icons.Filled.PieChart
+    Tab.CLEAN -> Icons.Filled.CleaningServices
+    Tab.TOOLS -> Icons.Filled.Build
 }
 
 @Composable
@@ -98,6 +72,20 @@ fun AppRoot(onRequestWriteAccess: () -> Unit) {
     // Re-evaluated on every resume so returning from system settings refreshes the UI.
     val hasAccess = remember(accessBump) { hasAllFilesAccess(context) }
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+    var toolsSection by rememberSaveable { mutableStateOf<ToolsSection?>(null) }
+
+    val requestAccess: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            openAllFilesAccessSettings(context)
+        } else {
+            onRequestWriteAccess()
+        }
+    }
+
+    // System back pops a Tools sub-screen before it leaves the app.
+    BackHandler(enabled = tab == Tab.TOOLS && toolsSection != null) {
+        toolsSection = null
+    }
 
     TurboMaidTheme {
         Scaffold(
@@ -106,7 +94,10 @@ fun AppRoot(onRequestWriteAccess: () -> Unit) {
                     Tab.entries.forEach { entry ->
                         NavigationBarItem(
                             selected = tab == entry,
-                            onClick = { tab = entry },
+                            onClick = {
+                                tab = entry
+                                if (entry != Tab.TOOLS) toolsSection = null
+                            },
                             icon = { Icon(entry.icon(), contentDescription = entry.label) },
                             label = { Text(entry.label) },
                         )
@@ -120,26 +111,25 @@ fun AppRoot(onRequestWriteAccess: () -> Unit) {
                     .padding(padding),
             ) {
                 if (!hasAccess) {
-                    PermissionBanner(onRequest = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            openAllFilesAccessSettings(context)
-                        } else {
-                            onRequestWriteAccess()
-                        }
-                    })
+                    PermissionBanner(onRequest = requestAccess)
                 }
                 Box(Modifier.weight(1f)) {
                     when (tab) {
                         Tab.HOME -> HomeScreen(
                             hasAccess = hasAccess,
-                            onOpenAnalyzer = { tab = Tab.ANALYZER },
+                            onRequestAccess = requestAccess,
                             onOpenClean = { tab = Tab.CLEAN },
+                            onOpenStorage = { tab = Tab.STORAGE },
+                            onOpenTool = { toolsSection = it },
                         )
-                        Tab.ANALYZER -> AnalyzerScreen(hasAccess)
+                        Tab.STORAGE -> AnalyzerScreen(hasAccess)
                         Tab.CLEAN -> CleanScreen(hasAccess)
-                        Tab.DUPES -> DuplicatesScreen(hasAccess)
-                        Tab.AUTO -> AutoScreen(hasAccess)
-                        Tab.PRIVACY -> PrivacyScreen(hasAccess)
+                        Tab.TOOLS -> ToolsHost(
+                            hasAccess = hasAccess,
+                            section = toolsSection,
+                            onOpenSection = { toolsSection = it },
+                            onBack = { toolsSection = null },
+                        )
                     }
                 }
             }
