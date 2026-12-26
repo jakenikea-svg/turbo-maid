@@ -12,8 +12,9 @@ import androidx.work.WorkerParameters
 import dev.turbomaid.TurboMaidApp
 import dev.turbomaid.core.automation.ThresholdEvaluator
 import dev.turbomaid.core.fs.SizeFormatter
-import dev.turbomaid.ui.hasAllFilesAccess
-import dev.turbomaid.ui.storageRoots
+import dev.turbomaid.platform.hasAllFilesAccess
+import dev.turbomaid.platform.primaryRootPath
+import dev.turbomaid.platform.storageRoots
 import kotlinx.coroutines.flow.first
 
 /**
@@ -31,8 +32,8 @@ class AutoCleanWorker(appContext: Context, params: WorkerParameters) :
         if (!hasAllFilesAccess(applicationContext)) return Result.success()
 
         val roots = storageRoots(applicationContext)
-        val primary = roots.firstOrNull() ?: return Result.success()
-        val stat = StatFs(primary.absolutePath)
+        val statPath = primaryRootPath() ?: return Result.success()
+        val stat = StatFs(statPath)
         val now = System.currentTimeMillis()
         val shouldRun = ThresholdEvaluator.shouldTrigger(
             totalBytes = stat.totalBytes,
