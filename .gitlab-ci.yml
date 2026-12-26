@@ -1,0 +1,18 @@
+# TurboMaid CI mirror — same job as .github/workflows/build.yml
+stages:
+  - build
+
+build:
+  stage: build
+  image: gradle:8.9-jdk17
+  script:
+    - gradle test
+    - gradle assembleDebug
+  artifacts:
+    paths:
+      - app/build/outputs/apk/debug/app-debug.apk
+    expire_in: 1 week
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
