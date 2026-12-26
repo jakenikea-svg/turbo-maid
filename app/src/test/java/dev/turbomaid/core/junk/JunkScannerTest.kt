@@ -1,0 +1,117 @@
+package dev.turbomaid.core.junk
+
+import dev.turbomaid.mkdir
+import dev.turbomaid.touch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class JunkScannerTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val scanner = JunkScanner()
+
+    @Test
+    fun `cache directory is flagged by the caches rule`() = runBlocking {
+        val root = tmp.newFolder("root")
+        root.mkdir("SomeGame/cache") { touch("blob.bin", 100) }
+        val items = scanner.scan(listOf(root))
+        assertEquals(1, items.size)
+        assertEquals("caches", items.first().ruleId)
+        assertTrue(items.first().isDirectory)
+        assertEquals(100L, items.first().sizeBytes)
+    }
+
+    @Test
+    fun `flagged directories are listed once and not recursed into`() = runBlocking {
+        val root = tmp.newFolder("root2")
+        root.mkdir("app/cache") {
+            touch("a.bin", 10)
+            mkdir("nested") { touch("b.bin", 5) }
+        }
+        val items = scanner.scan(listOf(root))
+        assertEquals(1, items.size)
+        assertEquals(15L, items.first().sizeBytes)
+    }
+
+    @Test
+    fun `anything under the Android segment is protected`() = runBlocking {
+        val root = tmp.newFolder("root3")
+        root.mkdir("Android/data/com.example/cache") { touch("x.bin", 50) }
+        val items = scanner.scan(listOf(root))
+        assertTrue(items.isEmpty())
+    }
+
+    @Test
+    fun `thumbnails rule matches gallery dot folders`() = runBlocking {
+        val root = tmp.newFolder("root4")
+        root.mkdir("DCIM/.thumbnails") { touch("t.jpg", 30) }
+        val items = scanner.scan(listOf(root))
+        assertEquals(1, items.size)
+        assertEquals("thumbnails", items.first().ruleId)
+    }
+
+    @Test
+    fun `normal files are not junk`() = runBlocking {
+        val root = tmp.newFolder("root5")
+        root.touch("notes.txt", 10)
+        root.touch("photo.jpg", 2048)
+        val items = scanner.scan(listOf(root))
+        assertTrue(items.isEmpty())
+    }
+
+    @Test
+    fun `temp files rule matches tmp folders`() = runBlocking {
+        val root = tmp.newFolder("root6")
+        root.mkdir("tmp") { touch("download.part", 8) }
+        val items = scanner.scan(listOf(root))
+        assertEquals(1, items.size)
+        assertEquals("temp", items.first().ruleId)
+    }
+
+    @Test
+    fun `matching requires exact segment names`() = runBlocking {
+        val root = tmp.newFolder("root7")
+        root.mkdir("caches2") { touch("f.bin", 5) }
+        root.mkdir("intervaled") { touch("f.bin", 5) }
+        val items = scanner.scan(listOf(root))
+        assertTrue(items.isEmpty())
+    }
+
+    @Test
+    fun `revalidate accepts findings that still exist`() = runBlocking {
+        val root = tmp.newFolder("root8")
+        root.mkdir("app/cache") { touch("blob", 10) }
+        val items = scanner.scan(listOf(root))
+        assertEquals(1, items.size)
+        assertTrue(scanner.revalidate(items.first()))
+    }
+
+    @Test
+    fun `revalidate rejects findings whose file vanished`() = runBlocking {
+        val root = tmp.newFolder("root9")
+        val cache = root.mkdir("app/cache") { touch("blob", 10) }
+        val items = scanner.scan(listOf(root))
+        assertEquals(1, items.size)
+        cache.deleteRecursively()
+        assertFalse(scanner.revalidate(items.first()))
+    }
+
+    @Test
+    fun `delete frees the reported bytes and skips vanished files`() = runBlocking {
+        val root = tmp.newFolder("root10")
+        root.mkdir("app/cache") { touch("blob", 120) }
+        val items = scanner.scan(listOf(root))
+        val phantom = items.first().copy(path = items.first().path + "-gone")
+        val freed = scanner.delete(items + phantom)
+        assertEquals(120L, freed)
+        assertFalse(File(items.first().path).exists())
+    }
+}
