@@ -22,10 +22,7 @@ data class JunkItem(
  */
 class JunkScanner {
 
-    private var lastRoots: List<File> = emptyList()
-
     suspend fun scan(roots: List<File>): List<JunkItem> = withContext(Dispatchers.IO) {
-        lastRoots = roots
         val items = mutableListOf<JunkItem>()
         for (root in roots) {
             scanChildren(root, root, items)
@@ -37,16 +34,17 @@ class JunkScanner {
         val children = dir.listFiles() ?: return
         for (child in children) {
             if (isProtected(child, root)) continue
+            if (!child.isDirectory) continue
             val rule = matchRule(child, listOf(root))
             if (rule != null) {
                 out += JunkItem(
                     ruleId = rule.id,
                     ruleName = rule.displayName,
                     path = child.absolutePath,
-                    sizeBytes = if (child.isDirectory) subtreeSize(child) else child.length(),
-                    isDirectory = child.isDirectory,
+                    sizeBytes = subtreeSize(child),
+                    isDirectory = true,
                 )
-            } else if (child.isDirectory) {
+            } else {
                 scanChildren(root, child, out)
             }
         }
@@ -54,6 +52,7 @@ class JunkScanner {
 
     /** Which rule (if any) marks [file] as junk, judged relative to [roots]? */
     fun matchRule(file: File, roots: List<File>): JunkRule? {
+        if (!file.isDirectory) return null
         for (root in roots) {
             val segments = relativeSegments(file, root) ?: continue
             if (segments.contains(JunkRules.PROTECTED_SEGMENT)) return null
@@ -66,18 +65,18 @@ class JunkScanner {
     }
 
     /** Re-checks an old finding against the live filesystem before deleting it. */
-    fun revalidate(item: JunkItem): Boolean {
+    fun revalidate(item: JunkItem, roots: List<File>): Boolean {
         val file = File(item.path)
         if (!file.exists()) return false
-        return matchRule(file, lastRoots)?.id == item.ruleId
+        return matchRule(file, roots)?.id == item.ruleId
     }
 
     /** Deletes all still-valid items; returns bytes actually freed. */
-    suspend fun delete(items: List<JunkItem>): Long = withContext(Dispatchers.IO) {
+    suspend fun delete(items: List<JunkItem>, roots: List<File>): Long = withContext(Dispatchers.IO) {
         var freed = 0L
         for (item in items) {
             val file = File(item.path)
-            if (!revalidate(item)) continue
+            if (!revalidate(item, roots)) continue
             val size = if (file.isDirectory) subtreeSize(file) else file.length()
             if (file.deleteRecursively()) freed += size
         }
@@ -90,8 +89,8 @@ class JunkScanner {
     }
 
     private fun relativeSegments(file: File, root: File): List<String>? {
-        val rootPath = root.absolutePath.trimEnd('/')
-        val filePath = file.absolutePath.trimEnd('/')
+        val rootPath = runCatching { root.canonicalPath }.getOrDefault(root.absolutePath).trimEnd('/')
+        val filePath = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath).trimEnd('/')
         if (filePath == rootPath) return emptyList()
         if (!filePath.startsWith("$rootPath/")) return null
         return filePath.substring(rootPath.length + 1).split('/')

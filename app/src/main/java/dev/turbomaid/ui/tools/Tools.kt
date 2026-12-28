@@ -59,7 +59,7 @@ import dev.turbomaid.data.AutoPrefsStore
 import dev.turbomaid.ui.EmptyState
 import dev.turbomaid.ui.StatLine
 import dev.turbomaid.ui.storageFilter
-import dev.turbomaid.ui.storageRoots
+import dev.turbomaid.platform.storageRoots
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext

@@ -33,7 +33,7 @@ class AutoCleanWorker(appContext: Context, params: WorkerParameters) :
 
         val roots = storageRoots(applicationContext)
         val statPath = primaryRootPath() ?: return Result.success()
-        val stat = StatFs(statPath)
+        val stat = runCatching { StatFs(statPath) }.getOrElse { return Result.success() }
         val now = System.currentTimeMillis()
         val shouldRun = ThresholdEvaluator.shouldTrigger(
             totalBytes = stat.totalBytes,
@@ -45,7 +45,7 @@ class AutoCleanWorker(appContext: Context, params: WorkerParameters) :
         if (!shouldRun) return Result.success()
 
         val items = container.junkScanner.scan(roots)
-        val freed = container.junkScanner.delete(items)
+        val freed = container.junkScanner.delete(items, roots)
         if (freed > 0L) {
             container.statsStore.recordClean(freed)
             notifyFreed(freed)

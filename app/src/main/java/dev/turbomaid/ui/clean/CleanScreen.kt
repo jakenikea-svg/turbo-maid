@@ -39,7 +39,7 @@ import dev.turbomaid.TurboMaidApp
 import dev.turbomaid.core.fs.SizeFormatter
 import dev.turbomaid.core.junk.JunkItem
 import dev.turbomaid.ui.EmptyState
-import dev.turbomaid.ui.storageRoots
+import dev.turbomaid.platform.storageRoots
 import kotlinx.coroutines.launch
 
 /** Lifecycle of the Clean tab: nothing runs or is deleted without the user asking. */
@@ -84,7 +84,7 @@ fun CleanScreen(hasAccess: Boolean) {
         scope.launch {
             phase = CleanPhase.DELETING
             try {
-                val freed = container.junkScanner.delete(chosen)
+                val freed = container.junkScanner.delete(chosen, storageRoots(context))
                 container.statsStore.recordClean(freed)
                 result = "Freed ${SizeFormatter.format(freed)}"
                 val refreshed = container.junkScanner.scan(storageRoots(context))

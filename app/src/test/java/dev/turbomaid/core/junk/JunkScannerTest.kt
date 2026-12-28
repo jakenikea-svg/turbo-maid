@@ -91,7 +91,7 @@ class JunkScannerTest {
         root.mkdir("app/cache") { touch("blob", 10) }
         val items = scanner.scan(listOf(root))
         assertEquals(1, items.size)
-        assertTrue(scanner.revalidate(items.first()))
+        assertTrue(scanner.revalidate(items.first(), listOf(root)))
     }
 
     @Test
@@ -101,7 +101,7 @@ class JunkScannerTest {
         val items = scanner.scan(listOf(root))
         assertEquals(1, items.size)
         cache.deleteRecursively()
-        assertFalse(scanner.revalidate(items.first()))
+        assertFalse(scanner.revalidate(items.first(), listOf(root)))
     }
 
     @Test
@@ -110,8 +110,18 @@ class JunkScannerTest {
         root.mkdir("app/cache") { touch("blob", 120) }
         val items = scanner.scan(listOf(root))
         val phantom = items.first().copy(path = items.first().path + "-gone")
-        val freed = scanner.delete(items + phantom)
+        val freed = scanner.delete(items + phantom, listOf(root))
         assertEquals(120L, freed)
         assertFalse(File(items.first().path).exists())
+    }
+
+    @Test
+    fun `regular files named like junk folders are not matched`() = runBlocking {
+        val root = tmp.newFolder("root11")
+        root.touch("cache", 50)
+        root.touch("log", 50)
+        root.touch("temp", 50)
+        val items = scanner.scan(listOf(root))
+        assertTrue(items.isEmpty())
     }
 }

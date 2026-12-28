@@ -6,6 +6,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import java.io.File
+import java.nio.file.Files
 import java.util.Collections
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
@@ -62,6 +63,7 @@ class ScanEngine(private val parallelism: Int = 4) {
                         val children = current.listFiles().orEmpty()
                         for (child in children) {
                             if (child.isDirectory) {
+                                if (Files.isSymbolicLink(child.toPath())) continue
                                 // Directory metas are emitted too: the analyzer treemap
                                 // needs folder tiles, not just leaves.
                                 metas.add(child.toMeta())

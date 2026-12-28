@@ -20,7 +20,7 @@ object JunkRules {
         JunkRule(
             id = "caches",
             displayName = "Caches",
-            relativePaths = listOf("cache", "Cache", "thumbnails"),
+            relativePaths = listOf("cache", "Cache"),
             description = "App and gallery cache directories that are safe to rebuild",
         ),
         JunkRule(
