@@ -149,5 +149,3 @@ class JunkScannerTest {
         assertTrue(cache.resolve("blob").exists())
     }
 }
-
-
