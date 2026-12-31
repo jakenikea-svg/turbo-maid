@@ -30,10 +30,10 @@ jobs:
           set -e
           if [ "$result" -ne 0 ]; then
             python3 - "$RUNNER_TEMP/gradle-test.log" <<'PY'
-          import re, sys
+          import os, re, sys
           from pathlib import Path
           lines = Path(sys.argv[1]).read_text(errors="replace").splitlines()
-          relevant = re.compile(r"^e:\s|\berror:\s|^FAILURE:|^\* What went wrong:|^Execution failed|^Could not |^Caused by:|^> Task .*FAILED|^> There were failing tests|^> A failure occurred|^Exception in thread|^\s*(?:Expected:|Actual:|Failures:|Tests run:)|Unresolved reference|No matching variant|SDK location|Could not resolve|Compilation error", re.I)
+          relevant = re.compile(r"^e:\s|\berror:\s|^FAILURE:|^\* What went wrong:|^Execution failed|^Could not |^Caused by:|^> Task .*FAILED|^> There were failing tests|^> A failure occurred|Exception in thread|^\s*(?:Expected:|Actual:|Failures:|Tests run:)|Unresolved reference|No matching variant|SDK location|Could not resolve|Compilation error", re.I)
           chosen = [line for line in lines if relevant.search(line)]
           if not chosen:
               chosen = [line for line in lines[-80:] if line.strip()]
@@ -42,8 +42,7 @@ jobs:
           text = re.sub(r"\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|AKIA[0-9A-Z]{16})\b", "[REDACTED]", text)
           text = re.sub(r"https?://[^/@\s]+:[^/@\s]+@", "https://[REDACTED]@", text)
           text = re.sub(r"/home/runner/work/[^/]+/[^/]+", "<workspace>", text)
-          Path("/tmp/summary.txt").write_text(text)
-          with open("$GITHUB_STEP_SUMMARY", "a") as summary:
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               summary.write("### Sanitized Gradle test failure\n\n```text\n" + text + "\n```\n")
           escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A").replace(":", "%3A").replace(",", "%2C")
           print("::error title=Gradle test failure::" + escaped)
