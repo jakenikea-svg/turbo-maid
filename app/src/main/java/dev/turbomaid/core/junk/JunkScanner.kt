@@ -19,8 +19,9 @@ data class JunkItem(
  * Finds junk on the live filesystem.
  *
  * Matching is deliberately conservative: anything under a segment named
- * [JunkRules.PROTECTED_SEGMENT] is skipped entirely, and deletion revalidates
- * every item against the live filesystem to avoid TOCTOU races.
+ * [JunkRules.PROTECTED_SEGMENT] is skipped entirely, and symlinks are not
+ * traversed during scanning. Deletion is disabled because path-based
+ * revalidation cannot guarantee safety against concurrent path replacement.
  */
 class JunkScanner {
 
@@ -142,4 +143,3 @@ class JunkScanner {
     }
 
 }
-
