@@ -10,6 +10,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
 
 class JunkScannerTest {
 
@@ -123,5 +124,27 @@ class JunkScannerTest {
         root.touch("temp", 50)
         val items = scanner.scan(listOf(root))
         assertTrue(items.isEmpty())
+    }
+
+    @Test
+    fun `scanner and deletion do not follow symlinks`() = runBlocking {
+        val root = tmp.newFolder("root12")
+        val cache = root.mkdir("app/cache") { touch("blob", 10) }
+        val outside = tmp.newFolder("outside")
+        val marker = outside.touch("keep", 20)
+        val alias = root.resolve("cache-link")
+        Files.createSymbolicLink(alias.toPath(), cache.toPath())
+        Files.createSymbolicLink(cache.resolve("outside-link").toPath(), outside.toPath())
+
+        val items = scanner.scan(listOf(root))
+        assertEquals(1, items.size)
+        assertEquals(cache.absolutePath, items.single().path)
+        assertEquals(10L, items.single().sizeBytes)
+
+        val freed = scanner.delete(items, listOf(root))
+        assertEquals(10L, freed)
+        assertTrue(marker.exists())
+        assertTrue(Files.isSymbolicLink(alias.toPath()))
+        assertFalse(cache.exists())
     }
 }

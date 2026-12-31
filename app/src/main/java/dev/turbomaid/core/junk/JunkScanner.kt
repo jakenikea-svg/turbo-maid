@@ -3,6 +3,9 @@ package dev.turbomaid.core.junk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
 
 /** One cleanable finding: a file or whole directory matched by a [JunkRule]. */
 data class JunkItem(
@@ -31,8 +34,10 @@ class JunkScanner {
     }
 
     private fun scanChildren(root: File, dir: File, out: MutableList<JunkItem>) {
+        if (Files.isSymbolicLink(dir.toPath())) return
         val children = dir.listFiles() ?: return
         for (child in children) {
+            if (Files.isSymbolicLink(child.toPath())) continue
             if (isProtected(child, root)) continue
             if (!child.isDirectory) continue
             val rule = matchRule(child, listOf(root))
@@ -78,7 +83,8 @@ class JunkScanner {
             val file = File(item.path)
             if (!revalidate(item, roots)) continue
             val size = if (file.isDirectory) subtreeSize(file) else file.length()
-            if (file.deleteRecursively()) freed += size
+            val deleted = runCatching { deleteTreeWithoutFollowingLinks(file.toPath()) }.getOrDefault(false)
+            if (deleted) freed += size
         }
         freed
     }
@@ -89,11 +95,17 @@ class JunkScanner {
     }
 
     private fun relativeSegments(file: File, root: File): List<String>? {
-        val rootPath = runCatching { root.canonicalPath }.getOrDefault(root.absolutePath).trimEnd('/')
-        val filePath = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath).trimEnd('/')
-        if (filePath == rootPath) return emptyList()
-        if (!filePath.startsWith("$rootPath/")) return null
-        return filePath.substring(rootPath.length + 1).split('/')
+        val rootPath = root.toPath().toAbsolutePath().normalize()
+        val filePath = file.toPath().toAbsolutePath().normalize()
+        if (Files.isSymbolicLink(rootPath) || !filePath.startsWith(rootPath)) return null
+
+        val relative = rootPath.relativize(filePath)
+        var current = rootPath
+        for (segment in relative) {
+            current = current.resolve(segment)
+            if (Files.isSymbolicLink(current)) return null
+        }
+        return relative.map { it.toString() }
     }
 
     private fun pathMatches(segments: List<String>, relativePath: String): Boolean {
@@ -116,14 +128,31 @@ class JunkScanner {
     private fun subtreeSize(dir: File): Long {
         var total = 0L
         val stack = ArrayDeque<File>()
+        if (Files.isSymbolicLink(dir.toPath())) return 0L
         stack.add(dir)
         while (stack.isNotEmpty()) {
             val current = stack.removeLast()
+            if (Files.isSymbolicLink(current.toPath())) continue
             val children = current.listFiles() ?: continue
             for (child in children) {
-                if (child.isDirectory) stack.add(child) else total += child.length()
+                if (Files.isSymbolicLink(child.toPath())) continue
+                if (Files.isDirectory(child.toPath(), LinkOption.NOFOLLOW_LINKS)) stack.add(child)
+                else total += child.length()
             }
         }
         return total
+    }
+
+    /** Removes links themselves without ever traversing their targets. */
+    private fun deleteTreeWithoutFollowingLinks(path: Path): Boolean {
+        if (Files.isSymbolicLink(path)) return Files.deleteIfExists(path)
+        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            Files.newDirectoryStream(path).use { children ->
+                for (child in children) {
+                    if (!deleteTreeWithoutFollowingLinks(child)) return false
+                }
+            }
+        }
+        return Files.deleteIfExists(path)
     }
 }
