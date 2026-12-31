@@ -106,14 +106,15 @@ class JunkScannerTest {
     }
 
     @Test
-    fun `delete frees the reported bytes and skips vanished files`() = runBlocking {
+    fun `delete fails closed and preserves matching and vanished paths`() = runBlocking {
         val root = tmp.newFolder("root10")
-        root.mkdir("app/cache") { touch("blob", 120) }
+        val cache = root.mkdir("app/cache") { touch("blob", 120) }
         val items = scanner.scan(listOf(root))
         val phantom = items.first().copy(path = items.first().path + "-gone")
         val freed = scanner.delete(items + phantom, listOf(root))
-        assertEquals(120L, freed)
-        assertFalse(File(items.first().path).exists())
+        assertEquals(0L, freed)
+        assertTrue(cache.resolve("blob").exists())
+        assertTrue(File(items.first().path).exists())
     }
 
     @Test
@@ -127,7 +128,7 @@ class JunkScannerTest {
     }
 
     @Test
-    fun `scanner and deletion do not follow symlinks`() = runBlocking {
+    fun `scanner ignores symlinks and deletion fails closed`() = runBlocking {
         val root = tmp.newFolder("root12")
         val cache = root.mkdir("app/cache") { touch("blob", 10) }
         val outside = tmp.newFolder("outside")
@@ -142,9 +143,11 @@ class JunkScannerTest {
         assertEquals(10L, items.single().sizeBytes)
 
         val freed = scanner.delete(items, listOf(root))
-        assertEquals(10L, freed)
+        assertEquals(0L, freed)
         assertTrue(marker.exists())
         assertTrue(Files.isSymbolicLink(alias.toPath()))
-        assertFalse(cache.exists())
+        assertTrue(cache.resolve("blob").exists())
     }
 }
+
+
