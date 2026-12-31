@@ -5,7 +5,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.nio.file.Path
 
 /** One cleanable finding: a file or whole directory matched by a [JunkRule]. */
 data class JunkItem(
@@ -76,17 +75,16 @@ class JunkScanner {
         return matchRule(file, roots)?.id == item.ruleId
     }
 
-    /** Deletes all still-valid items; returns bytes actually freed. */
+    /**
+     * Deletion is deliberately disabled until it can use a race-safe,
+     * descriptor-relative filesystem API on supported Android providers.
+     * Path-based revalidation followed by recursive deletion has a TOCTOU
+     * window: a directory can be replaced by a symlink after the check.
+     * Returning zero is fail-closed and keeps both manual and worker cleanup
+     * from mutating user data. Scanning remains available for review.
+     */
     suspend fun delete(items: List<JunkItem>, roots: List<File>): Long = withContext(Dispatchers.IO) {
-        var freed = 0L
-        for (item in items) {
-            val file = File(item.path)
-            if (!revalidate(item, roots)) continue
-            val size = if (file.isDirectory) subtreeSize(file) else file.length()
-            val deleted = runCatching { deleteTreeWithoutFollowingLinks(file.toPath()) }.getOrDefault(false)
-            if (deleted) freed += size
-        }
-        freed
+        0L
     }
 
     private fun isProtected(file: File, root: File): Boolean {
@@ -143,16 +141,5 @@ class JunkScanner {
         return total
     }
 
-    /** Removes links themselves without ever traversing their targets. */
-    private fun deleteTreeWithoutFollowingLinks(path: Path): Boolean {
-        if (Files.isSymbolicLink(path)) return Files.deleteIfExists(path)
-        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-            Files.newDirectoryStream(path).use { children ->
-                for (child in children) {
-                    if (!deleteTreeWithoutFollowingLinks(child)) return false
-                }
-            }
-        }
-        return Files.deleteIfExists(path)
-    }
 }
+
