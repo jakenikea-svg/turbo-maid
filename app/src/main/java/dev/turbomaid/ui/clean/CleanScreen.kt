@@ -54,11 +54,69 @@ fun CleanScreen(hasAccess: Boolean) {
     val context = LocalContext.current
     val container = (context.applicationContext as TurboMaidApp).container
     val scope = rememberCoroutineScope()
-    var phase by remember { mutableStateOf
+    var phase by remember { mutableStateOf(CleanPhase.IDLE) }
+    var scanTick by remember { mutableIntStateOf(0) }
+    var items by remember { mutableStateOf<List<JunkItem>>(emptyList()) }
+    var selected by remember { mutableStateOf(emptySet<String>()) }
+    var result by remember { mutableStateOf<String?>(null) }
 
-... [OUTPUT TRUNCATED — 2,376 chars omitted of 22,376 total] ...
+    fun startScan() {
+        result = null
+        scanTick++
+    }
 
-             it,
+    LaunchedEffect(scanTick) {
+        if (scanTick == 0 || !hasAccess) return@LaunchedEffect
+        phase = CleanPhase.SCANNING
+        try {
+            val found = container.junkScanner.scan(storageRoots(context))
+            items = found
+            selected = found.map { it.path }.toSet()
+            phase = if (found.isEmpty()) CleanPhase.EMPTY else CleanPhase.RESULTS
+        } catch (_: Exception) {
+            phase = CleanPhase.ERROR
+        }
+    }
+
+    fun deleteSelected() {
+        val chosen = items.filter { it.path in selected }
+        if (chosen.isEmpty()) return
+        scope.launch {
+            phase = CleanPhase.DELETING
+            try {
+                val freed = container.junkScanner.delete(chosen, storageRoots(context))
+                if (freed > 0L) {
+                    container.statsStore.recordClean(freed)
+                    result = "Freed ${SizeFormatter.format(freed)}"
+                } else {
+                    result = "Deletion is disabled for safety."
+                }
+                val refreshed = container.junkScanner.scan(storageRoots(context))
+                items = refreshed
+                selected = refreshed.map { it.path }.toSet()
+                phase = if (refreshed.isEmpty()) CleanPhase.EMPTY else CleanPhase.RESULTS
+            } catch (_: Exception) {
+                phase = CleanPhase.ERROR
+            }
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("Clean junk", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Rebuildable files only: caches, thumbnails, temp files, logs and trash. " +
+                "App data under Android/ is never touched.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        result?.let {
+            Text(
+                it,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold,
@@ -191,4 +249,3 @@ fun CleanScreen(hasAccess: Boolean) {
         }
     }
 }
-
