@@ -89,7 +89,7 @@ fun CleanScreen(hasAccess: Boolean) {
                     container.statsStore.recordClean(freed)
                     result = "Freed ${SizeFormatter.format(freed)}"
                 } else {
-                    result = "Deletion is disabled for safety."
+                    result = "No files removed; secure access was unavailable or findings changed."
                 }
                 val refreshed = container.junkScanner.scan(storageRoots(context))
                 items = refreshed
@@ -154,7 +154,7 @@ fun CleanScreen(hasAccess: Boolean) {
                         )
                         if (phase == CleanPhase.DELETING) {
                             Text(
-                                "Every item is re-checked against the live filesystem before deletion.",
+                                "Cleanup uses open directory handles and skips unsafe path changes.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
