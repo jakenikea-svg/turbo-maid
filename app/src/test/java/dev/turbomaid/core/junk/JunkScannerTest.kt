@@ -167,7 +167,7 @@ class JunkScannerTest {
         val freed = scanner.delete(items, listOf(root))
         assertEquals(0L, freed)
         assertTrue(outsideCache.resolve("keep").exists())
-        assertTrue(cache.resolve("keep").exists())
+        assertTrue(movedRoot.resolve("app/cache/keep").exists())
     }
 
     @Test
@@ -202,7 +202,7 @@ class JunkScannerTest {
     }
 
     @Test
-    fun `scanner ignores symlinks and deletion fails closed`() = runBlocking {
+    fun `scanner ignores symlinks and cleanup never follows them`() = runBlocking {
         val root = tmp.newFolder("root12")
         val cache = root.mkdir("app/cache") { touch("blob", 10) }
         val outside = tmp.newFolder("outside")
