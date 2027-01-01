@@ -39,7 +39,7 @@ import dev.turbomaid.TurboMaidApp
 import dev.turbomaid.core.fs.SizeFormatter
 import dev.turbomaid.core.junk.JunkItem
 import dev.turbomaid.ui.EmptyState
-import dev.turbomaid.ui.storageRoots
+import dev.turbomaid.platform.storageRoots
 import kotlinx.coroutines.launch
 
 /** Lifecycle of the Clean tab: nothing runs or is deleted without the user asking. */
@@ -84,9 +84,13 @@ fun CleanScreen(hasAccess: Boolean) {
         scope.launch {
             phase = CleanPhase.DELETING
             try {
-                val freed = container.junkScanner.delete(chosen)
-                container.statsStore.recordClean(freed)
-                result = "Freed ${SizeFormatter.format(freed)}"
+                val freed = container.junkScanner.delete(chosen, storageRoots(context))
+                if (freed > 0L) {
+                    container.statsStore.recordClean(freed)
+                    result = "Freed ${SizeFormatter.format(freed)}"
+                } else {
+                    result = "No files removed; secure access was unavailable or findings changed."
+                }
                 val refreshed = container.junkScanner.scan(storageRoots(context))
                 items = refreshed
                 selected = refreshed.map { it.path }.toSet()
@@ -150,7 +154,7 @@ fun CleanScreen(hasAccess: Boolean) {
                         )
                         if (phase == CleanPhase.DELETING) {
                             Text(
-                                "Every item is re-checked against the live filesystem before deletion.",
+                                "Cleanup uses open directory handles and skips unsafe path changes.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

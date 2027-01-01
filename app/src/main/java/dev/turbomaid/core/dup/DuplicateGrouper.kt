@@ -53,8 +53,12 @@ class DuplicateGrouper(
         val gate = Semaphore(concurrency.coerceIn(1, 8))
         val hashed = coroutineScope {
             candidates.map { meta ->
-                async { gate.withPermit { meta to hasher.hash(File(meta.path)) } }
-            }.awaitAll()
+                async {
+                    gate.withPermit {
+                        runCatching { meta to hasher.hash(File(meta.path)) }.getOrNull()
+                    }
+                }
+            }.awaitAll().filterNotNull()
         }
 
         hashed

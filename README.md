@@ -1,5 +1,8 @@
 # TurboMaid
 
+[![Build](https://github.com/jakenikea-svg/turbo-maid/actions/workflows/build.yml/badge.svg)](https://github.com/jakenikea-svg/turbo-maid/actions/workflows/build.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A clean, free Android storage cleaner. Finds what is eating your space and
 removes it — entirely on your phone. TurboMaid **does not declare the
 INTERNET permission at all**, so there is no way for anything you scan or
@@ -38,8 +41,8 @@ gradle test          # 60 JVM unit tests covering the core engine
 gradle assembleDebug # debug APK at app/build/outputs/apk/debug/
 ```
 
-CI builds on every push and publishes a debug APK artifact (GitHub Actions and
-GitLab CI configurations are both included).
+GitHub Actions runs the tests and publishes a debug APK artifact. The GitLab CI
+configuration mirrors the same jobs.
 
 ## Tech
 

@@ -31,7 +31,6 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import dev.turbomaid.platform.hasAllFilesAccess
-import dev.turbomaid.platform.openAllFilesAccessSettings
 import dev.turbomaid.ui.analyzer.AnalyzerScreen
 import dev.turbomaid.ui.clean.CleanScreen
 import dev.turbomaid.ui.home.HomeScreen

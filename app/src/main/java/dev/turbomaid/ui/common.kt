@@ -29,23 +29,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import java.io.File
 
-/** Shared storage roots TurboMaid is allowed to scan (primary external storage). */
-fun storageRoots(context: Context): List<File> {
-    val root = Environment.getExternalStorageDirectory()
-    return listOfNotNull(root.takeIf { it.exists() })
-}
-
 /** Global walk filter: everything on disk is interesting (hidden junk dirs included). */
 val storageFilter: (File) -> Boolean = { true }
-
-/** Unified check for the storage access level TurboMaid needs, across Android 8→14+. */
-fun hasAllFilesAccess(context: Context): Boolean = when {
-    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Environment.isExternalStorageManager()
-    else -> ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.WRITE_EXTERNAL_STORAGE,
-    ) == PackageManager.PERMISSION_GRANTED
-}
 
 /** Opens the system screen that grants All-Files-Access (or app details below Android 11). */
 fun openAllFilesAccessSettings(context: Context) {
