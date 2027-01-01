@@ -3,8 +3,12 @@ package dev.turbomaid.core.junk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.file.DirectoryStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SecureDirectoryStream
+import java.nio.file.attribute.BasicFileAttributeView
 
 /** One cleanable finding: a file or whole directory matched by a [JunkRule]. */
 data class JunkItem(
@@ -20,10 +24,13 @@ data class JunkItem(
  *
  * Matching is deliberately conservative: anything under a segment named
  * [JunkRules.PROTECTED_SEGMENT] is skipped entirely, and symlinks are not
- * traversed during scanning. Deletion is disabled because path-based
- * revalidation cannot guarantee safety against concurrent path replacement.
+ * traversed during scanning. Cleanup uses SecureDirectoryStream operations
+ * relative to open directory handles; if the filesystem does not provide that
+ * API, cleanup fails closed and leaves the item in place.
  */
-class JunkScanner {
+class JunkScanner(
+    private val openDirectoryStream: (Path) -> DirectoryStream<Path> = { Files.newDirectoryStream(it) },
+) {
 
     suspend fun scan(roots: List<File>): List<JunkItem> = withContext(Dispatchers.IO) {
         val items = mutableListOf<JunkItem>()
@@ -55,21 +62,17 @@ class JunkScanner {
         }
     }
 
-    /** Which rule (if any) marks [file] as junk, judged relative to [roots]? */
+    /** Which rule (if any) marks [file], judged relative to [roots]? */
     fun matchRule(file: File, roots: List<File>): JunkRule? {
         if (!file.isDirectory) return null
         for (root in roots) {
             val segments = relativeSegments(file, root) ?: continue
-            if (segments.contains(JunkRules.PROTECTED_SEGMENT)) return null
-            if (segments.isEmpty()) continue
-            for (rule in JunkRules.all) {
-                if (rule.relativePaths.any { pathMatches(segments, it) }) return rule
-            }
+            ruleForSegments(segments)?.let { return it }
         }
         return null
     }
 
-    /** Re-checks an old finding against the live filesystem before deleting it. */
+    /** Advisory path check for callers; [delete] repeats validation via open handles. */
     fun revalidate(item: JunkItem, roots: List<File>): Boolean {
         val file = File(item.path)
         if (!file.exists()) return false
@@ -77,15 +80,155 @@ class JunkScanner {
     }
 
     /**
-     * Deletion is deliberately disabled until it can use a race-safe,
-     * descriptor-relative filesystem API on supported Android providers.
-     * Path-based revalidation followed by recursive deletion has a TOCTOU
-     * window: a directory can be replaced by a symlink after the check.
-     * Returning zero is fail-closed and keeps both manual and worker cleanup
-     * from mutating user data. Scanning remains available for review.
+     * Deletes only findings that still match a junk rule beneath a supplied
+     * root. Each path component is opened relative to a SecureDirectoryStream
+     * with NOFOLLOW_LINKS, and descendants are removed relative to those open
+     * handles. Unsupported providers and any ambiguous filesystem error fail
+     * closed. The returned byte count is for regular files successfully
+     * unlinked; it can be partial if a later entry changes or becomes
+     * inaccessible during cleanup.
      */
     suspend fun delete(items: List<JunkItem>, roots: List<File>): Long = withContext(Dispatchers.IO) {
-        0L
+        var freed = 0L
+        for (item in items) {
+            val removed = deleteOne(item, roots)
+            freed = saturatedAdd(freed, removed)
+        }
+        freed
+    }
+
+    private fun deleteOne(item: JunkItem, roots: List<File>): Long {
+        if (!item.isDirectory) return 0L
+        val targetPath = runCatching { File(item.path).toPath().toAbsolutePath().normalize() }
+            .getOrNull() ?: return 0L
+
+        // Prefer the narrowest matching root if callers supply overlapping roots.
+        val candidate = roots.asSequence()
+            .mapNotNull { root ->
+                val rootPath = runCatching { root.toPath().toAbsolutePath().normalize() }.getOrNull()
+                    ?: return@mapNotNull null
+                if (!targetPath.startsWith(rootPath)) return@mapNotNull null
+                val relative = rootPath.relativize(targetPath)
+                val names = relative.map { it.toString() }
+                if (names.isEmpty() || names.any { it.isEmpty() || it == "." || it == ".." }) {
+                    return@mapNotNull null
+                }
+                if (ruleForSegments(names)?.id != item.ruleId) return@mapNotNull null
+                Triple(rootPath, names, rootPath.nameCount)
+            }
+            .maxByOrNull { it.third }
+            ?: return 0L
+
+        val progress = DeleteProgress()
+        runCatching {
+            deleteFromSecureRoot(candidate.first, candidate.second, progress)
+        }
+        return progress.bytesFreed
+    }
+
+    private fun deleteFromSecureRoot(root: Path, names: List<String>, progress: DeleteProgress): Boolean {
+        val secureRoot = openSecureRoot(root) ?: return false
+        try {
+            var parent = secureRoot
+            val openedParents = mutableListOf<SecureDirectoryStream<Path>>()
+            try {
+                for (segment in names.dropLast(1)) {
+                    val child = parent.newDirectoryStream(root.fileSystem.getPath(segment), LinkOption.NOFOLLOW_LINKS)
+                    openedParents += child
+                    parent = child
+                }
+
+                val targetName = root.fileSystem.getPath(names.last())
+                val target = parent.newDirectoryStream(targetName, LinkOption.NOFOLLOW_LINKS)
+                val emptied = target.use { deleteDirectoryContents(it, progress) }
+                if (!emptied) return false
+
+                // This is relative to the already-open parent and never follows a link.
+                parent.deleteDirectory(targetName)
+                return true
+            } finally {
+                openedParents.asReversed().forEach { directory -> runCatching { directory.close() } }
+            }
+        } finally {
+            runCatching { secureRoot.close() }
+        }
+    }
+
+    /** Open an absolute root one component at a time without following symlinks. */
+    private fun openSecureRoot(root: Path): SecureDirectoryStream<Path>? {
+        val filesystemRoot = root.root ?: return null
+        val initial = openDirectoryStream(filesystemRoot)
+        val secureInitial = initial as? SecureDirectoryStream<Path>
+        if (secureInitial == null) {
+            initial.close()
+            return null
+        }
+        var current: SecureDirectoryStream<Path> = secureInitial
+        try {
+            for (segment in root) {
+                val next = current.newDirectoryStream(segment, LinkOption.NOFOLLOW_LINKS)
+                try {
+                    current.close()
+                } catch (error: Exception) {
+                    runCatching { next.close() }
+                    throw error
+                }
+                current = next
+            }
+            return current
+        } catch (error: Exception) {
+            runCatching { current.close() }
+            throw error
+        }
+    }
+
+    private fun deleteDirectoryContents(
+        directory: SecureDirectoryStream<Path>,
+        progress: DeleteProgress,
+    ): Boolean {
+        for (entry in directory) {
+            val name = entry.fileName ?: return false
+            if (name.isAbsolute || name.nameCount != 1 || name.toString() == "." || name.toString() == "..") {
+                return false
+            }
+            val attributes = directory
+                .getFileAttributeView(name, BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+                ?.readAttributes() ?: return false
+
+            if (attributes.isDirectory && !attributes.isSymbolicLink) {
+                val child = try {
+                    directory.newDirectoryStream(name, LinkOption.NOFOLLOW_LINKS)
+                } catch (_: Exception) {
+                    return false
+                }
+                val emptied = child.use { deleteDirectoryContents(it, progress) }
+                if (!emptied) return false
+                try {
+                    directory.deleteDirectory(name)
+                } catch (_: Exception) {
+                    return false
+                }
+            } else {
+                try {
+                    // unlinkat-style operation on the open parent removes a link itself,
+                    // never its referent, even if the entry changes after attributes are read.
+                    directory.deleteFile(name)
+                } catch (_: Exception) {
+                    return false
+                }
+                if (attributes.isRegularFile) {
+                    progress.bytesFreed = saturatedAdd(progress.bytesFreed, attributes.size())
+                }
+            }
+        }
+        return true
+    }
+
+    private fun ruleForSegments(segments: List<String>): JunkRule? {
+        if (segments.isEmpty() || segments.contains(JunkRules.PROTECTED_SEGMENT)) return null
+        return JunkRules.all.firstOrNull { rule ->
+            rule.relativePaths.any { pathMatches(segments, it) }
+        }
     }
 
     private fun isProtected(file: File, root: File): Boolean {
@@ -142,4 +285,8 @@ class JunkScanner {
         return total
     }
 
+    private fun saturatedAdd(left: Long, right: Long): Long =
+        if (right > Long.MAX_VALUE - left) Long.MAX_VALUE else left + right
+
+    private data class DeleteProgress(var bytesFreed: Long = 0L)
 }
