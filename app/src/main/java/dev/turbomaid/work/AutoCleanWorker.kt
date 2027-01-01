@@ -20,7 +20,8 @@ import kotlinx.coroutines.flow.first
 /**
  * Background auto-clean: checks free space against the user threshold, and if
  * storage is low (and the minimum interval elapsed) runs the junk scan+delete,
- * records the result and posts a notification.
+ * records files removed through secure directory handles, and posts a notification.
+ * Unsupported providers or changed paths fail closed without path-based fallback.
  */
 class AutoCleanWorker(appContext: Context, params: WorkerParameters) :
     CoroutineWorker(appContext, params) {
