@@ -106,15 +106,89 @@ class JunkScannerTest {
     }
 
     @Test
-    fun `delete fails closed and preserves matching and vanished paths`() = runBlocking {
+    fun `delete removes matched junk through secure directory handles`() = runBlocking {
         val root = tmp.newFolder("root10")
         val cache = root.mkdir("app/cache") { touch("blob", 120) }
         val items = scanner.scan(listOf(root))
-        val phantom = items.first().copy(path = items.first().path + "-gone")
-        val freed = scanner.delete(items + phantom, listOf(root))
+        assertEquals(1, items.size)
+
+        val secureStreamAvailable = Files.newDirectoryStream(root.toPath()).use {
+            it is java.nio.file.SecureDirectoryStream<*>
+        }
+        org.junit.Assume.assumeTrue("host provider has no SecureDirectoryStream", secureStreamAvailable)
+
+        val freed = scanner.delete(items, listOf(root))
+        assertEquals(120L, freed)
+        assertFalse(cache.exists())
+    }
+
+    @Test
+    fun `delete fails closed when provider lacks secure directory streams`() = runBlocking {
+        val root = tmp.newFolder("root10-fallback")
+        val cache = root.mkdir("app/cache") { touch("blob", 120) }
+        val items = scanner.scan(listOf(root))
+        val noSecureStreamScanner = JunkScanner { path ->
+            val delegate = Files.newDirectoryStream(path)
+            object : java.nio.file.DirectoryStream<java.nio.file.Path> {
+                override fun iterator() = delegate.iterator()
+                override fun close() = delegate.close()
+            }
+        }
+
+        val freed = noSecureStreamScanner.delete(items, listOf(root))
         assertEquals(0L, freed)
         assertTrue(cache.resolve("blob").exists())
-        assertTrue(File(items.first().path).exists())
+    }
+
+    @Test
+    fun `delete rejects findings outside supplied roots`() = runBlocking {
+        val root = tmp.newFolder("root10-confine")
+        val outside = tmp.newFolder("outside10")
+        val cache = outside.mkdir("cache") { touch("keep", 40) }
+        val forged = JunkItem("caches", "Caches", cache.absolutePath, 40L, true)
+
+        assertEquals(0L, scanner.delete(listOf(forged), listOf(root)))
+        assertTrue(cache.resolve("keep").exists())
+    }
+
+    @Test
+    fun `delete refuses storage root replaced by symlink after scan`() = runBlocking {
+        val root = tmp.newFolder("root-root-race")
+        val cache = root.mkdir("app/cache") { touch("keep", 50) }
+        val outside = tmp.newFolder("outside-root-race")
+        val outsideCache = outside.mkdir("app/cache") { touch("keep", 70) }
+        val items = scanner.scan(listOf(root))
+        assertEquals(1, items.size)
+
+        val movedRoot = root.parentFile.resolve("moved-root-race")
+        assertTrue(root.renameTo(movedRoot))
+        Files.createSymbolicLink(root.toPath(), outside.toPath())
+
+        val freed = scanner.delete(items, listOf(root))
+        assertEquals(0L, freed)
+        assertTrue(outsideCache.resolve("keep").exists())
+        assertTrue(cache.resolve("keep").exists())
+    }
+
+    @Test
+    fun `delete refuses ancestor replaced by symlink after scan`() = runBlocking {
+        val root = tmp.newFolder("root-race")
+        val originalApp = root.mkdir("app/cache") { touch("keep", 50) }.parentFile
+        val outside = tmp.newFolder("outside-race")
+        val outsideCache = outside.mkdir("cache") { touch("keep", 70) }
+        val items = scanner.scan(listOf(root))
+        assertEquals(1, items.size)
+
+        val appPath = root.resolve("app")
+        val movedApp = root.resolve("moved-app")
+        assertTrue(appPath.renameTo(movedApp))
+        Files.createSymbolicLink(appPath.toPath(), outside.toPath())
+
+        val freed = scanner.delete(items, listOf(root))
+        assertEquals(0L, freed)
+        assertTrue(Files.isSymbolicLink(appPath.toPath()))
+        assertTrue(outsideCache.resolve("keep").exists())
+        assertTrue(originalApp.resolve("cache/keep").exists())
     }
 
     @Test
@@ -142,10 +216,15 @@ class JunkScannerTest {
         assertEquals(cache.absolutePath, items.single().path)
         assertEquals(10L, items.single().sizeBytes)
 
+        val secureStreamAvailable = Files.newDirectoryStream(root.toPath()).use {
+            it is java.nio.file.SecureDirectoryStream<*>
+        }
+        org.junit.Assume.assumeTrue("host provider has no SecureDirectoryStream", secureStreamAvailable)
+
         val freed = scanner.delete(items, listOf(root))
-        assertEquals(0L, freed)
+        assertEquals(10L, freed)
         assertTrue(marker.exists())
         assertTrue(Files.isSymbolicLink(alias.toPath()))
-        assertTrue(cache.resolve("blob").exists())
+        assertFalse(cache.exists())
     }
 }
